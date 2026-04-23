@@ -4,7 +4,6 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, 'C:/Users/ilhwa/AppData/Roaming/Python/Python314/site-packages')
 import fitz  # PyMuPDF
 
 CONTROL_NUMBER_RE = re.compile(r'^(\d[A-Z]\d{3})(([.][a-z0-9]+)+)?$')
@@ -144,19 +143,26 @@ def main() -> None:
     pdf_path = sys.argv[1] if len(sys.argv) > 1 else "../docs/a.pdf"
     output_path = sys.argv[2] if len(sys.argv) > 2 else "data/items.json"
 
-    print(f"PDF 파싱 중: {pdf_path}", file=sys.stderr)
-    flat = extract_from_pdf(pdf_path)
-    print(f"추출된 항목: {len(flat)}개", file=sys.stderr)
+    try:
+        print(f"PDF 파싱 중: {pdf_path}", file=sys.stderr)
+        flat = extract_from_pdf(pdf_path)
+        print(f"추출된 항목: {len(flat)}개", file=sys.stderr)
 
-    tree = build_tree(flat)
-    print(f"트리 루트 항목: {len(tree)}개", file=sys.stderr)
+        tree = build_tree(flat)
+        print(f"트리 루트 항목: {len(tree)}개", file=sys.stderr)
 
-    out = Path(output_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with open(out, 'w', encoding='utf-8') as f:
-        json.dump(tree, f, ensure_ascii=False, indent=2)
+        out = Path(output_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with open(out, 'w', encoding='utf-8') as f:
+            json.dump(tree, f, ensure_ascii=False, indent=2)
 
-    print(f"저장 완료: {output_path}", file=sys.stderr)
+        print(f"저장 완료: {output_path}", file=sys.stderr)
+    except FileNotFoundError as e:
+        print(f"오류: 파일을 찾을 수 없습니다 — {e}", file=sys.stderr)
+        sys.exit(1)
+    except Exception as e:
+        print(f"오류: {e}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
