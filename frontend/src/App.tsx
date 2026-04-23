@@ -1,1 +1,5 @@
-export default function App() { return null; }
+import LookupPage from './pages/LookupPage';
+
+export default function App() {
+  return <LookupPage />;
+}
