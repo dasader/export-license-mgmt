@@ -19,6 +19,11 @@ app.add_middleware(
 _index: Optional[dict] = None
 
 
+def _reset_cache() -> None:
+    global _index
+    _index = None
+
+
 def _build_index(items: list, index: dict) -> None:
     for item in items:
         index[item["control_number"]] = item

@@ -1,5 +1,5 @@
 # backend/tests/test_api.py
-import sys, os, json, importlib
+import sys, os, json
 import pytest
 from fastapi.testclient import TestClient
 
@@ -27,8 +27,9 @@ def client_with_data(tmp_path):
     p.write_text(json.dumps(SAMPLE_TREE), encoding="utf-8")
     os.environ["DATA_PATH"] = str(p)
     import main as m
-    importlib.reload(m)
+    m._reset_cache()
     yield TestClient(m.app)
+    m._reset_cache()
     os.environ.pop("DATA_PATH", None)
 
 
@@ -36,8 +37,9 @@ def client_with_data(tmp_path):
 def client_no_data():
     os.environ["DATA_PATH"] = "/nonexistent/items.json"
     import main as m
-    importlib.reload(m)
+    m._reset_cache()
     yield TestClient(m.app)
+    m._reset_cache()
     os.environ.pop("DATA_PATH", None)
 
 
