@@ -1,0 +1,163 @@
+# backend/parse_pdf.py
+import re
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, 'C:/Users/ilhwa/AppData/Roaming/Python/Python314/site-packages')
+import fitz  # PyMuPDF
+
+CONTROL_NUMBER_RE = re.compile(r'^(\d[A-Z]\d{3})(([.][a-z0-9]+)+)?$')
+KOREAN_RE = re.compile(r'[가-힣]')
+PAGE_NUM_RE = re.compile(r'^-\s*\d+\s*-$')
+
+# Layout constants (based on PDF with page width ~841):
+# Control numbers appear at x0 ~89 (far left narrow column)
+# Korean descriptions appear at x0 ~134-270 (middle-left area)
+# English descriptions appear at x0 ~447+ (right half)
+CN_X_MAX = 130       # blocks with x0 <= this are control-number candidates
+DESC_X_MIN = 130     # blocks with x0 > this are description candidates
+DESC_X_MAX = 440     # blocks with x0 >= this are English (ignore)
+
+
+def has_korean(text: str) -> bool:
+    return bool(KOREAN_RE.search(text))
+
+
+def is_control_number(text: str) -> bool:
+    return bool(CONTROL_NUMBER_RE.match(text.strip()))
+
+
+def _extract_page_pairs(page) -> list[tuple[str, str]]:
+    """
+    Extract (control_number, korean_description) pairs from a page.
+
+    The PDF has three visual columns:
+      1. Left narrow column  (x0 <= CN_X_MAX):  control numbers
+      2. Middle column       (DESC_X_MIN < x0 < DESC_X_MAX): Korean descriptions
+      3. Right column        (x0 >= DESC_X_MAX): English descriptions (ignored)
+
+    For each control number we find the Korean description block whose
+    y-coordinate is closest to (and at or below) the control number's y.
+    """
+    page_width = page.rect.width
+    # Scale thresholds proportionally if page width differs from reference 841
+    scale = page_width / 841.0
+    cn_x_max = CN_X_MAX * scale
+    desc_x_min = DESC_X_MIN * scale
+    desc_x_max = DESC_X_MAX * scale
+
+    cn_blocks: list[tuple[float, str]] = []    # (y0, control_number)
+    desc_blocks: list[tuple[float, str]] = []  # (y0, korean_text)
+
+    for block in page.get_text("blocks"):
+        x0, y0, _x1, _y1, text, _idx, btype = block
+        if btype != 0:
+            continue
+        text = text.strip()
+        if not text or PAGE_NUM_RE.match(text):
+            continue
+
+        if x0 <= cn_x_max:
+            # Scan each line for a control number
+            for line in text.split('\n'):
+                line = line.strip()
+                if is_control_number(line):
+                    cn_blocks.append((y0, line))
+        elif desc_x_min < x0 < desc_x_max:
+            # Collect Korean lines from this description block
+            korean_lines = [
+                ln.strip()
+                for ln in text.split('\n')
+                if has_korean(ln)
+            ]
+            if korean_lines:
+                desc_blocks.append((y0, ' '.join(korean_lines)))
+
+    # Sort both lists by y coordinate
+    cn_blocks.sort(key=lambda t: t[0])
+    desc_blocks.sort(key=lambda t: t[0])
+
+    if not cn_blocks:
+        return []
+
+    # For each control number, find the nearest description block that
+    # starts at or after the CN's y position (within a generous tolerance).
+    # We walk through desc_blocks in order, advancing a pointer.
+    pairs: list[tuple[str, str]] = []
+    desc_idx = 0
+    n_desc = len(desc_blocks)
+
+    for cn_y, cn in cn_blocks:
+        # Advance past description blocks that are clearly above this CN
+        while desc_idx < n_desc and desc_blocks[desc_idx][0] < cn_y - 5:
+            desc_idx += 1
+
+        if desc_idx < n_desc:
+            desc = desc_blocks[desc_idx][1]
+            desc_idx += 1
+        else:
+            desc = ""
+
+        pairs.append((cn, desc))
+
+    return pairs
+
+
+def extract_from_pdf(pdf_path: str) -> list[dict]:
+    doc = fitz.open(pdf_path)
+    flat: list[dict] = []
+    seen: set[str] = set()
+
+    for page in doc:
+        for cn, desc in _extract_page_pairs(page):
+            if cn not in seen:
+                flat.append({"control_number": cn, "description": desc})
+                seen.add(cn)
+
+    doc.close()
+    return flat
+
+
+def build_tree(flat_items: list[dict]) -> list[dict]:
+    nodes: dict[str, dict] = {}
+    for item in flat_items:
+        nodes[item["control_number"]] = {
+            "control_number": item["control_number"],
+            "description": item["description"],
+            "children": [],
+        }
+
+    roots: list[dict] = []
+    for item in flat_items:
+        cn = item["control_number"]
+        parent_cn = cn.rsplit('.', 1)[0] if '.' in cn else None
+        if parent_cn and parent_cn in nodes:
+            nodes[parent_cn]["children"].append(nodes[cn])
+        else:
+            roots.append(nodes[cn])
+
+    return roots
+
+
+def main() -> None:
+    pdf_path = sys.argv[1] if len(sys.argv) > 1 else "../docs/a.pdf"
+    output_path = sys.argv[2] if len(sys.argv) > 2 else "data/items.json"
+
+    print(f"PDF 파싱 중: {pdf_path}", file=sys.stderr)
+    flat = extract_from_pdf(pdf_path)
+    print(f"추출된 항목: {len(flat)}개", file=sys.stderr)
+
+    tree = build_tree(flat)
+    print(f"트리 루트 항목: {len(tree)}개", file=sys.stderr)
+
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, 'w', encoding='utf-8') as f:
+        json.dump(tree, f, ensure_ascii=False, indent=2)
+
+    print(f"저장 완료: {output_path}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
