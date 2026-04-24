@@ -9,6 +9,8 @@ import fitz  # PyMuPDF
 CONTROL_NUMBER_RE = re.compile(r'^(\d[A-Z]\d{3})(([.][a-z0-9]+)+)?$')
 KOREAN_RE = re.compile(r'[가-힣]')
 PAGE_NUM_RE = re.compile(r'^-\s*\d+\s*-$')
+# Matches note/caution headers: 주:  주 1:  주의:  주의 2:  주  1: etc.
+NOTE_RE = re.compile(r'^주(의)?\s*(\d+[\w.]*\s*)?[:：]')
 
 # Layout constants (based on PDF with page width ~841):
 # Control numbers appear at x0 ~89 (far left narrow column)
@@ -50,7 +52,7 @@ def _extract_page_pairs(page) -> list[tuple[str, str]]:
     desc_blocks: list[tuple[float, str]] = []  # (y0, korean_text)
 
     for block in page.get_text("blocks"):
-        x0, y0, _x1, _y1, text, _idx, btype = block
+        x0, y0, _, _, text, _, btype = block
         if btype != 0:
             continue
         text = text.strip()
@@ -87,18 +89,24 @@ def _extract_page_pairs(page) -> list[tuple[str, str]]:
     desc_idx = 0
     n_desc = len(desc_blocks)
 
-    for cn_y, cn in cn_blocks:
+    for i, (cn_y, cn) in enumerate(cn_blocks):
         # Advance past description blocks that are clearly above this CN
         while desc_idx < n_desc and desc_blocks[desc_idx][0] < cn_y - 5:
             desc_idx += 1
 
-        if desc_idx < n_desc:
-            desc = desc_blocks[desc_idx][1]
+        # Collect ALL desc blocks before the next CN starts (handles multi-block descriptions)
+        next_cn_y = cn_blocks[i + 1][0] if i + 1 < len(cn_blocks) else float('inf')
+        desc_parts = []
+        in_note = False
+        while desc_idx < n_desc and desc_blocks[desc_idx][0] < next_cn_y - 5:
+            text = desc_blocks[desc_idx][1]
+            if not in_note and NOTE_RE.match(text):
+                in_note = True
+            if not in_note:
+                desc_parts.append(text)
             desc_idx += 1
-        else:
-            desc = ""
 
-        pairs.append((cn, desc))
+        pairs.append((cn, ' '.join(desc_parts)))
 
     return pairs
 
@@ -140,7 +148,7 @@ def build_tree(flat_items: list[dict]) -> list[dict]:
 
 
 def main() -> None:
-    pdf_path = sys.argv[1] if len(sys.argv) > 1 else "../docs/a.pdf"
+    pdf_path = sys.argv[1] if len(sys.argv) > 1 else "../docs/list.pdf"
     output_path = sys.argv[2] if len(sys.argv) > 2 else "data/items.json"
 
     try:

@@ -27,13 +27,13 @@ cd backend
 pip install -r requirements.txt -r requirements-dev.txt
 
 # 수동 PDF 파싱
-python parse_pdf.py                        # ../docs/a.pdf → data/items.json
-python parse_pdf.py /path/to/a.pdf data/items.json  # 경로 명시
+python parse_pdf.py                                    # ../docs/list.pdf → data/items.json
+python parse_pdf.py /path/to/list.pdf data/items.json  # 경로 명시
 
 # 서버 실행
 uvicorn main:app --reload --port 8000
 
-# 전체 테스트
+# 전체 테스트 (backend/ 디렉터리에서 실행)
 pytest
 
 # 특정 테스트
@@ -52,53 +52,59 @@ npm run build  # 프로덕션 빌드
 
 ## 아키텍처
 
-### 데이터 파이프라인
+### 핵심 데이터 흐름
 
-`docs/a.pdf` (585페이지 수출통제 품목표) → `parse_pdf.py` → `backend/data/items.json`
-
-PDF는 3열 레이아웃: 왼쪽(통제번호, x0 ≤ 130), 가운데(한국어 설명, 130 < x0 < 440), 오른쪽(영어, 무시). 페이지 너비가 841pt 기준이며 다른 크기면 스케일 자동 보정.
-
-`items.json`은 계층 트리 구조 (통제번호의 `.` 깊이로 부모-자식 결정):
 ```
-1A002 → 1A002.a → 1A002.a.1
+docs/list.pdf → parse_pdf.py → backend/data/items.json → FastAPI _index → React UI
 ```
+
+`items.json`의 각 항목 형태 (프론트엔드 `ControlItem` 인터페이스와 동일):
+```json
+{
+  "control_number": "1A002.a",
+  "description": "한국어 설명",
+  "children": [ /* 동일 구조 재귀 */ ]
+}
+```
+
+부모-자식 관계는 `.` 깊이로만 결정 (`1A002` → `1A002.a` → `1A002.a.1`).
+
+### PDF 파서 (`backend/parse_pdf.py`)
+
+3열 레이아웃 기준 (페이지 폭 841pt; 다른 크기면 `scale` 비율로 자동 보정):
+- 왼쪽 (x0 ≤ `CN_X_MAX=130`): 통제번호
+- 가운데 (`130 < x0 < DESC_X_MAX=440`): 한국어 설명
+- 오른쪽 (x0 ≥ 440): 영어 설명 (무시)
+
+`_extract_page_pairs`는 두 포인터 방식으로 y좌표를 비교하여 통제번호와 한국어 설명을 매칭. 통제번호 정규식: `^\d[A-Z]\d{3}([.][a-z0-9]+)*$`
 
 ### 백엔드 (`backend/main.py`)
 
-FastAPI 서버. 시작 시 `items.json`을 메모리 인덱스(`_index: dict`)에 로드. `DATA_PATH` 환경변수로 JSON 경로 오버라이드 가능(테스트 격리에 활용).
+`_index`는 지연 로드(lazy-loaded) 전역 싱글턴. 첫 요청 시 `items.json`을 읽어 `{control_number: item}` 평탄화 딕셔너리로 구축. `DATA_PATH` 환경변수로 JSON 경로 오버라이드.
 
-- `GET /health` — 헬스체크
 - `GET /api/items` — 전체 통제번호 목록 (자동완성용)
 - `GET /api/items/{control_number:path}` — 해당 번호 + 모든 하위 항목 반환; 미존재 시 404, JSON 미생성 시 503
 
+**테스트 격리:** `_reset_cache()`로 `_index`를 None으로 초기화 + `DATA_PATH` 환경변수를 `tmp_path`로 설정. `test_api.py`의 fixture 참고.
+
 ### 프론트엔드 (`frontend/src/`)
 
-`LookupPage` → `SearchPanel` + `ResultTree` 구조.
+`LookupPage`가 상태를 소유하고 `SearchPanel`(입력·자동완성) + `ResultTree`(재귀 트리 렌더링)에 props로 전달.
 
-- `SearchPanel`: startsWith 자동완성(최대 10개), ↑↓/Enter/Esc 키보드 네비게이션
-- `ResultTree`: 재귀 트리 렌더링, 기본 펼침, 클릭으로 접기
-
-Vite dev 서버에서 `/api` 경로는 `VITE_API_TARGET`(기본 `http://localhost:8020`)으로 프록시.
+- `SearchPanel`: 마운트 시 `/api/items`로 전체 목록 fetch → startsWith 필터(최대 10개), ↑↓/Enter/Esc 네비게이션
+- `ResultTree`: 기본 펼침, 클릭으로 접기
+- `/api` 경로는 `VITE_API_TARGET`(기본 `http://localhost:8020`)으로 프록시
 
 ### 컨테이너 구조
 
 ```
 docker-compose.yml
-├── backend (8020→8000) — uvicorn, docs/a.pdf 마운트, data/ 볼륨
-├── frontend (8099→80)  — Nginx: 정적 서빙 + /api/ 프록시 → backend:8000
+├── backend      (8020→8000) — uvicorn, docs/list.pdf 마운트, data/ 볼륨
+├── frontend     (8099→80)   — Nginx: 정적 서빙 + /api/ 프록시 → backend:8000
 └── frontend-dev (5188→5173, profiles: dev) — Vite dev 서버
 ```
 
 최초 기동 시 `docker-entrypoint.sh`가 `items.json` 존재 여부를 확인하고 없으면 자동 파싱.
-
-### 테스트
-
-- `tests/test_parser.py` — `parse_pdf.py`의 `has_korean`, `is_control_number`, `build_tree` 유닛 테스트
-- `tests/test_api.py` — `DATA_PATH` 환경변수 + `_reset_cache()`로 파일시스템 격리, `TestClient` 사용
-
-## 주요 상수
-
-`parse_pdf.py`의 레이아웃 임계값: `CN_X_MAX=130`, `DESC_X_MIN=130`, `DESC_X_MAX=440`. PDF 레이아웃 변경 시 이 값을 조정.
 
 ## 포트
 

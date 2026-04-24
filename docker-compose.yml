@@ -5,7 +5,7 @@ services:
       - "${BACKEND_PORT:-8020}:8000"
     volumes:
       - ./backend/data:/app/data
-      - ./docs/a.pdf:/app/docs/a.pdf:ro
+      - ./docs/list.pdf:/app/docs/list.pdf:ro
     restart: unless-stopped
 
   frontend:
