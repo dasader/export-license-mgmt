@@ -6,7 +6,7 @@ from pathlib import Path
 
 import fitz  # PyMuPDF
 
-CONTROL_NUMBER_RE = re.compile(r'^(\d[A-Z]\d{3})(([.][a-z0-9]+)+)?$')
+CONTROL_NUMBER_RE = re.compile(r'^\d[A-Z]\d{3}(?:\.[a-z0-9]+)*$')
 KOREAN_RE = re.compile(r'[가-힣]')
 PAGE_NUM_RE = re.compile(r'^-\s*\d+\s*-$')
 # Matches note/caution headers: 주:  주 1:  주의:  주의 2:  주  1: etc.
@@ -16,9 +16,15 @@ NOTE_RE = re.compile(r'^주(의)?\s*(\d+[\w.]*\s*)?[:：]')
 # Control numbers appear at x0 ~89 (far left narrow column)
 # Korean descriptions appear at x0 ~134-270 (middle-left area)
 # English descriptions appear at x0 ~447+ (right half)
-CN_X_MAX = 130       # blocks with x0 <= this are control-number candidates
-DESC_X_MIN = 130     # blocks with x0 > this are description candidates
-DESC_X_MAX = 440     # blocks with x0 >= this are English (ignore)
+REFERENCE_PAGE_WIDTH = 841.0  # thresholds below are scaled relative to this
+CN_DESC_BOUNDARY = 130  # single x0 split between control-number and description columns
+CN_X_MAX = CN_DESC_BOUNDARY    # blocks with x0 <= this are control-number candidates
+DESC_X_MIN = CN_DESC_BOUNDARY  # blocks with x0 > this are description candidates
+DESC_X_MAX = 440               # blocks with x0 >= this are English (ignore)
+Y_TOLERANCE = 5      # y-coordinate slack when pairing control numbers with descriptions
+
+DEFAULT_PDF_PATH = "../docs/list.pdf"
+DEFAULT_ITEMS_PATH = "data/items.json"
 
 
 def has_korean(text: str) -> bool:
@@ -43,7 +49,7 @@ def _extract_page_pairs(page) -> list[tuple[str, str]]:
     """
     page_width = page.rect.width
     # Scale thresholds proportionally if page width differs from reference 841
-    scale = page_width / 841.0
+    scale = page_width / REFERENCE_PAGE_WIDTH
     cn_x_max = CN_X_MAX * scale
     desc_x_min = DESC_X_MIN * scale
     desc_x_max = DESC_X_MAX * scale
@@ -91,19 +97,19 @@ def _extract_page_pairs(page) -> list[tuple[str, str]]:
 
     for i, (cn_y, cn) in enumerate(cn_blocks):
         # Advance past description blocks that are clearly above this CN
-        while desc_idx < n_desc and desc_blocks[desc_idx][0] < cn_y - 5:
+        while desc_idx < n_desc and desc_blocks[desc_idx][0] < cn_y - Y_TOLERANCE:
             desc_idx += 1
 
         # Collect ALL desc blocks before the next CN starts (handles multi-block descriptions)
         next_cn_y = cn_blocks[i + 1][0] if i + 1 < len(cn_blocks) else float('inf')
         desc_parts = []
         in_note = False
-        while desc_idx < n_desc and desc_blocks[desc_idx][0] < next_cn_y - 5:
-            text = desc_blocks[desc_idx][1]
-            if not in_note and NOTE_RE.match(text):
+        while desc_idx < n_desc and desc_blocks[desc_idx][0] < next_cn_y - Y_TOLERANCE:
+            _, desc_text = desc_blocks[desc_idx]
+            if not in_note and NOTE_RE.match(desc_text):
                 in_note = True
             if not in_note:
-                desc_parts.append(text)
+                desc_parts.append(desc_text)
             desc_idx += 1
 
         pairs.append((cn, ' '.join(desc_parts)))
@@ -148,8 +154,8 @@ def build_tree(flat_items: list[dict]) -> list[dict]:
 
 
 def main() -> None:
-    pdf_path = sys.argv[1] if len(sys.argv) > 1 else "../docs/list.pdf"
-    output_path = sys.argv[2] if len(sys.argv) > 2 else "data/items.json"
+    pdf_path = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_PDF_PATH
+    output_path = sys.argv[2] if len(sys.argv) > 2 else DEFAULT_ITEMS_PATH
 
     try:
         print(f"PDF 파싱 중: {pdf_path}", file=sys.stderr)
@@ -169,7 +175,7 @@ def main() -> None:
         print(f"오류: 파일을 찾을 수 없습니다 — {e}", file=sys.stderr)
         sys.exit(1)
     except Exception as e:
-        print(f"오류: {e}", file=sys.stderr)
+        print(f"오류: {type(e).__name__}: {e}", file=sys.stderr)
         sys.exit(1)
 
 

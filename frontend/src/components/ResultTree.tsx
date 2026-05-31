@@ -6,13 +6,13 @@ function TreeNode({ item, depth = 0 }: { item: ControlItem; depth?: number }) {
   const hasChildren = item.children.length > 0;
 
   return (
-    <div className={depth > 0 ? 'ml-5 border-l border-[var(--color-border)] pl-4' : ''}>
+    <div className={depth > 0 ? 'ml-5 border-l border-border pl-4' : ''}>
       <div className="py-3">
         <div className="flex items-start gap-2">
           {hasChildren ? (
             <button
               onClick={() => setOpen((o) => !o)}
-              className="mt-0.5 w-4 h-4 flex-shrink-0 flex items-center justify-center text-[var(--color-faint)] hover:text-[var(--color-ink)] transition-colors"
+              className="mt-0.5 w-4 h-4 flex-shrink-0 flex items-center justify-center text-faint hover:text-ink transition-colors"
               aria-label={open ? '접기' : '펼치기'}
             >
               <svg
@@ -31,11 +31,11 @@ function TreeNode({ item, depth = 0 }: { item: ControlItem; depth?: number }) {
             <span className="w-4 flex-shrink-0" />
           )}
           <div className="flex-1 min-w-0">
-            <span className="font-mono font-bold text-sm text-[var(--color-ink)] tracking-tight">
+            <span className="font-mono font-bold text-sm text-ink tracking-tight">
               {item.control_number}
             </span>
             {item.description && (
-              <p className="mt-1 text-sm text-[var(--color-ink-light)] leading-relaxed">
+              <p className="mt-1 text-sm text-ink-light leading-relaxed">
                 {item.description}
               </p>
             )}
@@ -55,8 +55,8 @@ function TreeNode({ item, depth = 0 }: { item: ControlItem; depth?: number }) {
 
 export default function ResultTree({ item }: { item: ControlItem }) {
   return (
-    <div className="bg-[var(--color-surface)] border border-[var(--color-border)] px-5 py-2 animate-fade-up">
-      <TreeNode item={item} depth={0} />
+    <div className="bg-surface border border-border px-5 py-2 animate-fade-up">
+      <TreeNode item={item} />
     </div>
   );
 }

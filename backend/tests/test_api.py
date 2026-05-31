@@ -1,9 +1,7 @@
 # backend/tests/test_api.py
-import sys, os, json
-import pytest
-from fastapi.testclient import TestClient
+import json
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+import pytest
 
 SAMPLE_TREE = [
     {
@@ -11,36 +9,26 @@ SAMPLE_TREE = [
         "description": "불소화합물로 만들어진 부품",
         "children": [
             {"control_number": "1A001.a", "description": "씰, 가스킷 등", "children": []}
-        ]
+        ],
     },
     {
         "control_number": "1A002",
         "description": "복합재료 구조물",
-        "children": []
-    }
+        "children": [],
+    },
 ]
 
 
 @pytest.fixture
-def client_with_data(tmp_path):
+def client_with_data(tmp_path, make_client):
     p = tmp_path / "items.json"
     p.write_text(json.dumps(SAMPLE_TREE), encoding="utf-8")
-    os.environ["DATA_PATH"] = str(p)
-    import main as m
-    m._reset_cache()
-    yield TestClient(m.app)
-    m._reset_cache()
-    os.environ.pop("DATA_PATH", None)
+    return make_client(str(p))
 
 
 @pytest.fixture
-def client_no_data():
-    os.environ["DATA_PATH"] = "/nonexistent/items.json"
-    import main as m
-    m._reset_cache()
-    yield TestClient(m.app)
-    m._reset_cache()
-    os.environ.pop("DATA_PATH", None)
+def client_no_data(make_client):
+    return make_client("/nonexistent/items.json")
 
 
 def test_health(client_with_data):

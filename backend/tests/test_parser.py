@@ -1,7 +1,4 @@
 # backend/tests/test_parser.py
-import sys, os
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-
 from parse_pdf import has_korean, is_control_number, build_tree
 
 
