@@ -67,33 +67,40 @@ docs/list.pdf → parse_pdf.py → backend/data/items.json → FastAPI _index �
 }
 ```
 
-부모-자식 관계는 `.` 깊이로만 결정 (`1A002` → `1A002.a` → `1A002.a.1`).
+부모-자식 관계는 `.` 깊이로만 결정 (`1A002` → `1A002.a` → `1A002.a.1`). 파싱 전 `docs/list.pdf`가 프로젝트 루트 `docs/`에 있어야 함(컨테이너에 마운트).
 
 ### PDF 파서 (`backend/parse_pdf.py`)
 
-3열 레이아웃 기준 (페이지 폭 841pt; 다른 크기면 `scale` 비율로 자동 보정):
-- 왼쪽 (x0 ≤ `CN_X_MAX=130`): 통제번호
-- 가운데 (`130 < x0 < DESC_X_MAX=440`): 한국어 설명
+3열 레이아웃 기준 (기준 페이지 폭 `REFERENCE_PAGE_WIDTH=841`; 다른 크기면 `scale` 비율로 모든 x 임계값 자동 보정):
+- 왼쪽 (x0 ≤ `CN_X_MAX`): 통제번호
+- 가운데 (`DESC_X_MIN < x0 < DESC_X_MAX=440`): 한국어 설명
 - 오른쪽 (x0 ≥ 440): 영어 설명 (무시)
 
-`_extract_page_pairs`는 두 포인터 방식으로 y좌표를 비교하여 통제번호와 한국어 설명을 매칭. 통제번호 정규식: `^\d[A-Z]\d{3}([.][a-z0-9]+)*$`
+`CN_X_MAX`·`DESC_X_MIN`은 단일 소스 `CN_DESC_BOUNDARY=130`에서 파생(drift 방지). `_extract_page_pairs`는 두 포인터 방식으로 y좌표를 비교(`Y_TOLERANCE` slack)하여 통제번호와 한국어 설명을 매칭하며, `NOTE_RE`(`주:`/`주의:` 등)에 걸리는 블록부터는 설명에서 제외. 통제번호 정규식: `^\d[A-Z]\d{3}(?:\.[a-z0-9]+)*$`
 
 ### 백엔드 (`backend/main.py`)
 
-`_index`는 지연 로드(lazy-loaded) 전역 싱글턴. 첫 요청 시 `items.json`을 읽어 `{control_number: item}` 평탄화 딕셔너리로 구축. `DATA_PATH` 환경변수로 JSON 경로 오버라이드.
+`_index`(+ `_sorted_numbers` 정렬 캐시)는 지연 로드 전역 싱글턴. 첫 요청 시 `items.json`을 읽어 `_flatten`이 `{control_number: item}` 평탄화 딕셔너리를 구축. 빌드는 `threading.Lock` double-checked locking으로 보호(동시 첫 요청의 중복 빌드 방지). `_sorted_numbers`는 `_index`보다 **먼저** 발행되어, fast-path에서 `_index`를 본 reader는 항상 채워진 정렬 리스트를 보장받음. `DATA_PATH` 환경변수로 JSON 경로 오버라이드(기본 `DEFAULT_DATA_PATH`).
 
-- `GET /api/items` — 전체 통제번호 목록 (자동완성용)
-- `GET /api/items/{control_number:path}` — 해당 번호 + 모든 하위 항목 반환; 미존재 시 404, JSON 미생성 시 503
+- `GET /health` — 헬스체크
+- `GET /api/items` — 전체 통제번호 목록 (정렬 캐시 반환, 자동완성용)
+- `GET /api/items/{control_number:path}` — 해당 번호 + 모든 하위 항목 반환
 
-**테스트 격리:** `_reset_cache()`로 `_index`를 None으로 초기화 + `DATA_PATH` 환경변수를 `tmp_path`로 설정. `test_api.py`의 fixture 참고.
+데이터 가드는 `require_index()` 헬퍼로 일원화: JSON 미생성 시 `DATA_NOT_READY`(503), 번호 미존재 시 404.
+
+**테스트 격리:** `backend/tests/conftest.py`의 `make_client` fixture가 `DATA_PATH`를 지정 경로로 설정(기존 값 저장/복원) + `_reset_cache()` 호출. `test_api.py`는 이 fixture 위에 `client_with_data`/`client_no_data`를 빌드. `conftest.py`가 `sys.path` 부트스트랩도 담당하므로 테스트 모듈은 `from parse_pdf/main import …`을 그대로 사용.
 
 ### 프론트엔드 (`frontend/src/`)
 
-`LookupPage`가 상태를 소유하고 `SearchPanel`(입력·자동완성) + `ResultTree`(재귀 트리 렌더링)에 props로 전달.
+`LookupPage`가 모든 상태(`allNumbers`/`loading`/`result`/`error`)를 소유하고 `SearchPanel`(입력·자동완성) + `ResultTree`(재귀 트리 렌더링)에 props로 전달.
 
-- `SearchPanel`: 마운트 시 `/api/items`로 전체 목록 fetch → startsWith 필터(최대 10개), ↑↓/Enter/Esc 네비게이션
+- `LookupPage`: 마운트 시 `fetchAllNumbers()`로 전체 목록 fetch(`AbortController`로 cleanup — StrictMode 이중 fetch 방지). `handleSearch`는 새 조회 전 직전 in-flight 요청을 abort하여 응답 순서 역전 차단.
+- `SearchPanel`: `allNumbers`를 받아 `useMemo`로 startsWith 필터(최대 `MAX_SUGGESTIONS=10`), ↑↓/Enter/Esc 네비게이션. dropdown 표시는 effect가 아닌 `handleChange`에서 직접 관리.
+- `api/client.ts`: 에러 메시지는 백엔드 응답 `detail`을 읽어 단일 출처 유지(`errorMessage`). `fetchItem`/`fetchAllNumbers`는 `AbortSignal` 옵션 수용.
 - `ResultTree`: 기본 펼침, 클릭으로 접기
 - `/api` 경로는 `VITE_API_TARGET`(기본 `http://localhost:8020`)으로 프록시
+
+**스타일 규약:** 색상은 `src/index.css`의 Tailwind v4 `@theme` 블록(`--color-ink`, `--color-paper` 등)에 정의 → `text-ink`·`bg-paper`·`border-border` 등 **생성된 유틸리티**를 사용. `[var(--color-*)]` arbitrary 값은 쓰지 말 것.
 
 ### 컨테이너 구조
 
